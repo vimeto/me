@@ -12,6 +12,8 @@ status: published
 estimatedReadMin: 9
 ---
 
+Kohta on joulu, ja joululoma tarkoittaa lukuisia kilpailuhenkisiä korttipelejä "anoppilassa". Kuten insinööriltä voisi olettaa, rakensin niitä varten simulaatiot ja valmennussovelluksen. Ensimmäiset kaksi peliä ovat ristiseiska ja Piste Pörssi.
+
 Shakinpelaajilla se on ollut jo vuosia: arviopalkki. Stockfish istuu laudan vieressä ja kertoo, kumpi on voitolla ja mikä siirto on paras. Halusin saman kahteen suomalaiseen korttipeliin, ristiseiskaan ja Piste Pörssiin.
 
 Ongelma on, että korttipelissä lautaa ei näe. Suurin osa siitä on vastustajien käsissä.
@@ -171,6 +173,12 @@ Yksi esimerkkijako katselmointisivultani näyttää, kuinka ovelia kahdeksan sä
 
 ## Mitä seuraavaksi
 
-Parasta on, kuinka paljon on vielä auki. Koulutus voisi olla paljon nopeampaa, verkot voisivat harjoitella paljon pidempään, ja sovelluksen pitäisi antaa sinulle vahvuusluku, jotta se kertoo myös, kuinka hyvä sinä olet, eikä vain sitä, kuinka hyvä viimeisin siirtosi oli. Pörssin tarjoamiseen etsin vielä sääntöä, jota ihminen pystyy noudattamaan ja jota Vahva ei voita.
+Parasta on, kuinka paljon on vielä auki. Kolme suuntaa:
+
+1. **Nykyiset kielimallit testiin.** Osaako paras kielimalli pelata ristiseiskaa pelkkien sääntöjen perusteella, ja kuinka kaukana se on Tekoälystä? Sama duplikaattijakoasetelma, jolla mittasin sääntökirjat, pystyy pisteyttämään myös kielimallit.
+2. **Kielimallien koulutus näillä peleillä.** Jokainen jako antaa tarkan tuloksen, ja uusia jakoja riittää loputtomiin, joten pelit ovat hyvä vahvistusoppimisympäristö kielimalleille. Varsinkin se osa, jossa pitää päätellä kortteja, joita ei näe.
+3. **Agentit niin vahvoiksi kuin ne vain tulevat.** Paljon nopeampi koulutus, paljon pidemmät ajot ja kovemmat yritykset löytää niistä heikkouksia, kunnes vastaan tulee se raja, mitä näistä peleistä ylipäätään tiedetään. Lisäksi vahvuusluvut, jotta sovellus kertoo myös, kuinka hyvä sinä olet, eikä vain sitä, kuinka hyvä viimeisin siirtosi oli.
+
+Pörssin tarjoamiseen etsin vielä sääntöä, jota ihminen pystyy noudattamaan ja jota Vahva ei voita.
 
 Kokeile: [cards.vtoivonen.com](https://cards.vtoivonen.com). Avaa peli, laita Analyysi päälle ja katso, voitatko kahdeksan sääntöä.

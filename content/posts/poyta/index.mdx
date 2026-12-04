@@ -12,6 +12,8 @@ status: published
 estimatedReadMin: 9
 ---
 
+Christmas is coming, and the Christmas holidays mean plenty of competitive card games at the in-laws'. As you'd expect from an engineer, I built simulations and a coaching app for them. The first two games are Ristiseiska and Piste Pörssi.
+
 Chess players have had it for years: the evaluation bar. Stockfish sits next to the board and tells you who's winning and which move is best. I wanted the same thing for two Finnish card games, Ristiseiska and Piste Pörssi.
 
 The catch is that in cards you can't see the board. Most of it is in your opponents' hands.
@@ -171,6 +173,12 @@ A sample deal from my review page shows how sneaky eight rules can be. The ruleb
 
 ## What's next
 
-What I like most is how much is still open. Training could be a lot faster, the networks could train much longer, and the app should give you a rating, so it tells you how strong you are and not just how good your last move was. Pörssi bidding is also still waiting for a rule that a human can follow and Vahva can't beat.
+What I like most is how much is still open. Three directions:
+
+1. **Test today's LLMs on these games.** Can a frontier model play Ristiseiska from the rules alone, and how far behind Tekoäly is it? The same duplicate-deal setup that measured the rulebooks can score them.
+2. **Train LLMs on them.** Every deal gives an exact score and there's an endless supply of fresh deals, which makes these games a nice reinforcement learning environment for language models. Especially the part where you have to reason about cards you can't see.
+3. **Push the agents until they stop getting stronger.** Much faster training, much longer runs, and harder attempts to exploit them, until I hit the limits of what's known about these games. Plus ratings, so the app tells you how strong you are and not just how good your last move was.
+
+Pörssi bidding is also still waiting for a rule that a human can follow and Vahva can't beat.
 
 Try it: [cards.vtoivonen.com](https://cards.vtoivonen.com). Open a game, turn on Analyysi, and see if you can beat eight rules.
