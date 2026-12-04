@@ -1,0 +1,176 @@
+---
+title: Stockfish suomalaisiin korttipeleihin
+slug: poyta
+lang: fi
+publishedAt: 2026-12-05
+summary: Viidessä päivässä tyhjästä reposta kahteen suomalaiseen korttipeliin, joissa on itseään vastaan pelaamalla oppinut tekoäly, reaaliaikainen arviopalkki, joka ei koskaan kurki kenenkään kortteja, ja kahdeksan sääntöä, jotka voittavat parhaan käsin kirjoittamani botin. Tässä miten, lempibugini ja se, mikä ei toiminut.
+tags:
+  - optimization/reinforcement-learning
+  - lab-notes
+category: Kenttämuistiinpanot
+status: published
+estimatedReadMin: 9
+---
+
+Shakinpelaajilla se on ollut jo vuosia: arviopalkki. Stockfish istuu laudan vieressä ja kertoo, kumpi on voitolla ja mikä siirto on paras. Halusin saman kahteen suomalaiseen korttipeliin, ristiseiskaan ja Piste Pörssiin.
+
+Ongelma on, että korttipelissä lautaa ei näe. Suurin osa siitä on vastustajien käsissä.
+
+Joten rakensin sen tällä viikolla silti! Maanantaina kello 00.02 repo oli tyhjä. Perjantaina siinä oli 465 commitia, Pöytä-niminen web-sovellus, molempiin peleihin itseään vastaan pelaamalla oppinut tekoäly, arviopalkki, joka ei koskaan katso piilossa olevia kortteja, ja pelisuunnitelmat, jotka ovat tarpeeksi lyhyitä ulkoa opeteltaviksi. En kirjoittanut niitä 465 commitia itse. Ohjasin joukkoa rinnakkain toimivia tekoälyagentteja, ja verkot koulutettiin LUMI-supertietokoneella.
+
+Voit pelata heti osoitteessa [cards.vtoivonen.com](https://cards.vtoivonen.com). Botteja vastaan omalla laitteella pelaamiseen ei tarvita kutsua.
+
+<Figure
+  src="/posts/poyta/analyysi-ristiseiska.webp"
+  alt="Ristiseiskapöytä Pöytä-sovelluksessa, neljä seiskoista ulospäin rakennettua riviä. Sivupaneelissa odotettu sija 1,6, ensimmäisen sijan todennäköisyys 66 %, 1 024 maailmaa ja kolme siirtoehdotusta arvoineen."
+  caption="Analyysi kesken ristiseiskajaon. Odotettu sija 1,6 (pienempi on parempi), 66 % todennäköisyys voittaa, laskettuna 1 024 arvotusta maailmasta. Paras siirto: 8♦."
+/>
+
+## Pelit lyhyesti
+
+**Ristiseiskaa** pelataan neljällä pelaajalla ja yhdellä pakalla. Jokainen maa rakennetaan riviksi seiskasta ulospäin: kutonen tarvitsee seiskan, kasi seiskan ja kutosen, vitonen kasin, ja niin edelleen ässään ja kuninkaaseen asti. Jos voit pelata, on pakko. Jos et voi, sanot "ohi", ja siitä eteenpäin edellinen pelaaja antaa sinulle valitsemansa kortin. Tosi ystävällistä. Rivin sulkemisesta ässällä tai kuninkaalla saa lisäpelin. Ensimmäisenä korteistaan päässyt voittaa.
+
+**Piste Pörssi** on lupauspeli ilman valttia. Jokainen tarjoaa, montako tikkiä aikoo ottaa, ja osumalla tasan saa 10 pistettä plus tarjouksen, muuten nolla. Jakaja tarjoaa viimeisenä, eikä hän saa tarjota niin, että tarjoukset menisivät tasan tikkien kanssa, joten joku epäonnistuu aina. Ottelussa on 19 jakoa, kymmenestä kortista yhteen ja takaisin kymmeneen.
+
+## Vaihe 1: tekoäly, jota kannattaa kuunnella
+
+Arviopalkki on vain niin hyvä kuin pelaaja sen takana. Karkeasti prosessi meni näin:
+
+1. Molemmat pelit Rust-moottoreiksi ja neljä tasoa käsin kirjoitettuja botteja. Vahvin, Vahva, on paras, jonka osasin kirjoittaa.
+2. Ensimmäinen vahvistusoppimisagentti, joka harjoitteli bottien kanssa samassa pöydässä. Toimi, mutta hitaasti: 517 päätöstä sekunnissa ristiseiskassa ja 785 Pörssissä. Botit olivat pullonkaula.
+3. Botit ulos ja pelkkää itsepeliä: neljä kopiota samasta verkosta samassa pöydässä, PPO:lla. Nopeus 81 000–83 000 päätöstä sekunnissa yhdellä GPU:lla ja seitsemällä prosessoriytimellä, noin 100–160 kertaa nopeammin.
+4. Kolme siementä per peli, 3,8 miljardia päätöstä per ajo, noin 13 tuntia kukin.
+5. Yritin rikkoa sen. Koulutin "hyväksikäyttäjäverkon", jonka ainoa tehtävä on voittaa se. Ensimmäisestä agentista se löysi aukon 15 minuutissa GPU-aikaa. Uudesta se ei löytänyt mitään neljässä GPU-tunnissa. Ei todiste, mutta olin tyytyväinen.
+
+Sovelluksessa tulos on nimeltään Tekoäly. 20 000 duplikaattijaossa (jokainen jako pelataan joka paikalta, jolloin korttionni kumoutuu):
+
+| Tekoäly vastaan | Ristiseiska | Pörssi |
+|---|---:|---:|
+| kolme Vahvaa, paras käsin kirjoitettu botti | +0,39 sijaa per jako | +0,51 pistettä per jako |
+| ensimmäinen agenttini | +0,116 sijaa | +0,465 pistettä |
+
+## Vaihe 2: arviopalkki peliin, jota ei näe
+
+Shakkimoottori näkee koko aseman. Jos palkkini katsoisi oikeaa jakoa, se suosittelisi siirtoja syistä, joita et voisi mitenkään tietää. Siksi se saa vain sen, minkä sinäkin näet: oman kätesi, pöydän ja sen, kuka on sanonut ohi ja milloin.
+
+Siitä se rakentaa **maailmoja**. Maailma on yksi satunnainen arvaus kaikkien piilokorteista, joka sopii kaikkeen tähän mennessä tapahtuneeseen. Sitten:
+
+```text
+ensin 16, sitten 64, 256 ja 1 024 maailmaa:
+    jaa piilokortit satunnaisesti (julkiseen tietoon sopien)
+    jokaiselle siirrolle, jonka voin tehdä:
+        pelaa se, ja anna Tekoälyn pelata kaikki neljä paikkaa loppuun
+        kirjaa, monenneksi tulin
+
+siirron arvo = keskiarvo maailmoista, 95 %:n välillä
+```
+
+Shakkimoottori näyttää hakusyvyyden, tämä näyttää maailmojen määrän, ja välit kapenevat sillä aikaa, kun mietit. Yllä olevassa kuvassa 8♦ antaa odotetuksi sijaksi 1,56 ± 0,06, ja 6♠ ja 5♥ tulevat heti perässä merkillä "≈", eli kohinan rajoissa. Jokaisen siirron alla on sen yleisin jatko: "ohi → A♣, 30 % maailmoista", eli 30 %:ssa maailmoista seuraava jää jumiin ja pääsen antamaan hänelle ristiässäni.
+
+Muutama asia, joista olen aika ylpeä:
+
+- **Se pyörii kokonaan selaimessa (!!).** Moottori on WebAssemblyksi käännettyä Rustia, verkko ONNX-muodossa, ja kaksi Web Workeria hoitaa arvonnan. Palvelin ei lähetä mitään. Tuhannessa testiasemassa selain antaa täsmälleen samat arvot kuin natiivimoottori, ero 0.
+- **Se sammuu itsestään, kun pöytään istuu toinen ihminen.** Muuten se olisi ylivoimaisesti ylisuunnitelluin tapa huijata ristiseiskassa.
+- **Pörssissä se näyttää kaksi lukua:** tämän jaon odotetut pisteet ja todennäköisyyden voittaa koko 19 jaon ottelu.
+
+<Figure
+  src="/posts/poyta/analyysi-porssi-bid.webp"
+  alt="Piste Pörssin pöytä tarjousvaiheessa, kädessä kymmenen korttia. Sivupaneelissa 9,1 odotettua pistettä, ottelun voiton todennäköisyys 33 % ja arvot tarjouksille yksi, kaksi ja kolme."
+  caption="Pörssin tarjousvaihe kymmenellä kortilla. Tarjous 1 on 9,1 pisteen arvoinen, tarjous 2 on 7,9 ja tarjous 3 on 7,7. Ottelun voittotodennäköisyys 33 %."
+/>
+
+<Figure
+  src="/posts/poyta/analyysi-porssi-trick.webp"
+  alt="Piste Pörssin pöytä kesken tikin. Sivupaneelissa 4,0 odotettua pistettä tästä jaosta ja ottelun voiton todennäköisyys 30 %."
+  caption="Pörssi kesken tikin: 4,0 odotettua pistettä tästä jaosta, 30 % todennäköisyys voittaa ottelu."
+/>
+
+Lempikuvani tuli testiskriptiltä, joka pelaa painelemalla näppäimiä eikä lue mitään. Se tarjosi nollaa ja voitti sitten tikin. Pörssissä pieleen mennyt tarjous on nolla pistettä, joten jako oli siinä. Palkin tuomio: 0,0 pistettä, 100 %:ssa maailmoista. Julmaa, mutta reilua 😅
+
+<Figure
+  src="/posts/poyta/analyysi-porssi-doomed.webp"
+  alt="Piste Pörssin pöytä, jossa ihmisen paikka on tarjonnut nollaa ja voittanut jo tikin. Sivupaneelissa 0,0 odotettua pistettä ja jokainen jäljellä oleva siirto 0,0, 100 % maailmoista."
+  caption="Tarjous nolla, tikki voitettu. Jokainen jäljellä oleva kortti on 0,0 jokaisessa maailmassa."
+/>
+
+## Lempibugini
+
+Arviopalkin tarkistaa vertaamalla ennustetta siihen, mitä oikeasti tapahtuu. Jos palkki sanoo odotetuksi sijaksi 1,8, todellisten sijojen keskiarvon pitäisi olla 1,8. Tein tämän 20 000 asemalla.
+
+Ristiseiskan palkin ensimmäinen versio oli **0,11 sijaa liian optimistinen**, ja jaon keskivaiheilla jopa 0,24.
+
+Syy on sana "satunnainen". Satunnaiset maailmat pitävät jokaista pöytään sopivaa piilokättä yhtä todennäköisenä. Oikeat pelaajat kuitenkin paljastavat asioita sillä, miten pelaavat. Jos joku joutui sanomaan ohi, hänellä ei sillä hetkellä ollut yhtään pelattavaa korttia, ja se kertoo jotain hänen muistakin korteistaan. Satunnaiset maailmat eivät välitä tästä, joten ne ovat sinulle vähän liian kilttejä, ja palkki perii saman optimismin.
+
+Korjasin sen kalibrointikartalla, eli pienellä sovitetulla funktiolla raa'asta arvosta korjattuun. Sovitin sen pelkästään erillisillä validointijaoilla, jäädytin sen ja ajoin varsinaisen testin kerran 20 000 asemalla, joita se ei ollut koskaan nähnyt. Sen jälkeen virhe oli **+0,008 sijaa**, ja jaon jokaisessa vaiheessa alle ±0,035. Paneeli kertoo tämän jopa alaviitteessään: piilokorttien arvonta on korjattu havaitulla vinoumalla.
+
+<Figure
+  src="/posts/poyta/calibration-fi.svg"
+  alt="Viivakuvaaja ristiseiskan palkin keskimääräisestä virheestä pelattujen siirtojen mukaan. Satunnaisten maailmojen raaka viiva painuu jaon keskellä noin miinus 0,24 sijaan. Kalibroitu viiva pysyy nollan tuntumassa, varjostetun plus miinus 0,03 kaistan sisällä."
+  caption="Ristiseiskan palkin virhe jaon vaiheen mukaan. Oranssi: satunnaiset maailmat. Sininen: jäädytetyn kalibroinnin jälkeen, eli se, mitä sovellus näyttää. Harmaa kaista on ±0,03 sijaa."
+/>
+
+Pelaako palkkia totteleva paremmin? Ristiseiskassa kyllä: kun Tekoäly pelaa palkin suositteleman siirron oman siirtonsa sijaan, se voittaa +0,050 sijaa per jako. Pörssissä ero on kohinan sisällä. Palkki kumoaa verkon siirron vain, kun toinen siirto on selvästi parempi (yli kaksi keskivirhettä), mikä tapahtuu noin 4 %:ssa päätöksistä. Ilman tätä sääntöä aiempi hakuversio hävisi 0,27 per jako. Arvontakohina näyttää hämmentävän paljon oivallukselta!
+
+Vielä yksi oppi Pörssin tarjouksista: kun annoin palkin kumota verkon tarjouksia validointijaoissa, se odotti voittavansa 1,64 pistettä per kumottu tarjous. Oikeissa jaoissa se hävisi 1,07. Joten palkki näyttää jokaisen tarjouksen arvon, mutta ei koskaan kumoa tarjousta.
+
+## Vaihe 3: säännöt, jotka ihminen oikeasti muistaa
+
+Tekoäly pelaa hyvin, mutta ei selitä mitään. Siksi tein siitä myös sääntökirjat, joita sovellus kutsuu Pelisuunnitelmaksi. Jokainen sääntö on muotoa "Jos [tilanne], [tee näin]", ensimmäinen sopiva sääntö ratkaisee siirron, ja jokaisella säännöllä on esimerkkiasema ja mitattu arvo.
+
+Tasoja on kolme per peli: Alkeet (enintään 5 sääntöä), Kerho (12) ja Mestari (25). Säännöt on johdettu verkon omista päätöksistä: etsitään ehdot, jotka ennustavat mitä se tekee, ja sääntö saa jäädä vain, jos sen poistaminen heikentää bottia. Jokainen sääntökirja on myös botti, Sääntöbotti, joten sitä vastaan voi pelata.
+
+<Figure
+  src="/posts/poyta/opas-ristiseiska.webp"
+  alt="Ristiseiskan Pelisuunnitelma-sivu, valittuna Alkeet. Palkit vertaavat tasoa Perus-bottiin, Vahva-bottiin ja Tekoälyyn. Alla sääntö 1 ja esimerkkiasema."
+  caption="Ristiseiskan Pelisuunnitelma, taso Alkeet. Sääntö 1: jos kukaan ei ole vielä päässyt pois eikä tämä ole lisäpeli, pelaa kortti, jonka takana on vähintään kolme omaasi. Arvo +0,038 sijaa per jako."
+/>
+
+Tulokset, kukin 20 000 duplikaattijaosta kolmea Tekoälyä vastaan:
+
+| Peli | Taso | Sääntöjä | Vertailu | Tulos per jako | |
+|---|---|---:|---|---:|---|
+| Ristiseiska | Alkeet | 5 | Perus (keskitason botti) | +0,094 sijaa | ✅ |
+| Ristiseiska | Kerho = Mestari | 8 | Vahva (paras botti) | +0,148 sijaa | ✅ |
+| Pörssi | Alkeet | 5 | Perus | +0,40 pistettä | ✅ |
+| Pörssi | Kerho | 10 | Vahva | −0,54 pistettä | ❌ |
+| Pörssi | Mestari | 17 | Vahva | −0,43 pistettä | ❌ |
+
+Eli **kahdeksan ristiseiskasääntöä voittaa parhaan käsin kirjoittamani botin**, ja ne kurovat umpeen 57 % sen ja verkon välisestä erosta. Hauskinta: 40 sääntöä ei ole yhtään parempi kuin 8. Kasvatin sääntökirjoja kahdesta neljäänkymmeneen sääntöön ja mittasin jokaisen koon.
+
+<Figure
+  src="/posts/poyta/strength-curve-fi.svg"
+  alt="Kaksi viivakuvaajaa sääntökirjan vahvuudesta sääntöjen määrän mukaan, 2:sta 40:een, suhteessa Vahva-bottiin. Ristiseiska nousee Vahvan yläpuolelle ja tasaantuu kahdeksan säännön kohdalla. Pörssi nousee jyrkästi mutta jää Vahvan alapuolelle."
+  caption="Sääntökirjan vahvuus sääntöjen määrän mukaan, suhteessa Vahvaan (yhtenäinen viiva nollassa). Katkoviiva on Tekoäly. Ristiseiska on tasainen kahdeksan säännön jälkeen. Pörssi ei yllä Vahvaan."
+/>
+
+Kaksi suosikkiani:
+
+- **Ristiseiska:** "Jos kädessäsi on kortti, jota et vielä voi pelata, ja voit pelata enintään viittä korttia, jätä lisäpeli väliin." Lisäpeli on pelin palkinto, ja Mestari-kirjan ensimmäinen sääntö käskee kieltäytymään siitä, koska se auttaa yleensä enemmän muita kuin sinua.
+- **Pörssi:** "Jos et tarvitse enää tikkejä, pelaa suurin häviävä korttisi." Arvo 1,21 pistettä per jako. Vahva tekee näin jo 81 %:ssa tapauksista, joten hyvä neuvo, mutta vanha uutinen.
+
+Laskin myös säännöt, jotka ovat oikeasti uusia: Vahva pelaa toisin vähintään 30 %:ssa asemista, joissa sääntö pätee, ja sääntö silti kannattaa. Ristiseiskasta niitä löytyi kolme ja Pörssistä kahdeksan.
+
+Ja nyt tunnustus. Kaikkia sääntöjä en julkaise, jos joskus pelaan sinua vastaan näissä korttipeleissä. Sovellus tosin näyttää ne kaikki, joten salaisuus kestää täsmälleen siihen asti, kun avaat sivun. Mutta tässä yksi ilmaiseksi:
+
+<Quiz
+  question="Pelaat ristiseiskaa sääntökirjan mukaan, ja seuraava pelaaja on jumissa, joten sinun on annettava hänelle kortti. Pöydässä on hertta ja ruutu kutosesta kasiin ja risti ysiin asti. Kädessäsi on 9♥ (askeleen päässä pöydästä) sekä K♣ ja 2♦ (molemmat neljän askeleen päässä). Minkä sääntökirja antaa?"
+  choices={[
+    { text: '9♥, se on lähimpänä pöytää' },
+    { text: 'K♣, siitä haluat eroon' },
+    { text: '2♦', correct: true },
+  ]}
+  explanation="Anna kortti, joka on kauimpana pöydästä, ja tasatilanteessa muu kuin ässä tai kuningas. K♣ ja 2♦ ovat yhtä kaukana, mutta kuningas sulkisi lopulta ristin ja antaisi saajalle lisäpelin. 2♦ ei anna mitään."
+/>
+
+Yksi esimerkkijako katselmointisivultani näyttää, kuinka ovelia kahdeksan sääntöä voi olla. Sääntökirja avaa hertan pelaamalla 7♥, vaikka pitää itse kädessään 6♥:ta. Koska kasi tarvitsee kutosen, kukaan muu ei pääse herttaan ennen kuin se antaa luvan. Vahva ja Tekoäly olisivat molemmat pelanneet siinä 9♣. Kun sen pitää antaa jollekulle kortti, se antaa A♠:n, viiden askeleen päästä pöydästä, ja pääsee pois ensimmäisenä. Toisessa jaossa sama temppu kostautuu: se istuu 6♥:n päällä, saa jatkuvasti herttoja, joita ei voi pelata, ja jää viimeiseksi. Yksi jako on kohinaa, 20 000 jaossa se voittaa Vahvan.
+
+## Mikä ei toiminut
+
+- **Pörssin sääntökirjat perustasoa ylempänä eivät voita Vahvaa.** Ne jäävät noin puoli pistettä per jako jälkeen, eikä 25:n jälkeen lisätyistä säännöistä ole apua. Vahva hakee mahdollisten piilokäsien yli, kun taas sääntö lukee vain omia korttejasi, ja tarjoamisessa se näkyy. Yhdessä jaossa sääntökirja tarjosi 5 kymmenestä, kun verkko tarjosi 4 ja Vahva 3, otti yhden tikin ja sai nollan.
+- **Palkki on liian hidas hitailla koneilla.** Testasin sitä prosessori neljäsosanopeudelle hidastettuna, ja kuudesta asemasta 3–4 ylitti aikarajat (ensimmäinen arvio sekunnissa, 256 maailmaa kahdeksassa sekunnissa). Jo käynnissä olevaa erää ei voi keskeyttää, kun asema vaihtuu, joten uusi asema joutuu odottamaan. Tavallisella läppärillä se on nopea.
+
+## Mitä seuraavaksi
+
+Parasta on, kuinka paljon on vielä auki. Koulutus voisi olla paljon nopeampaa, verkot voisivat harjoitella paljon pidempään, ja sovelluksen pitäisi antaa sinulle vahvuusluku, jotta se kertoo myös, kuinka hyvä sinä olet, eikä vain sitä, kuinka hyvä viimeisin siirtosi oli. Pörssin tarjoamiseen etsin vielä sääntöä, jota ihminen pystyy noudattamaan ja jota Vahva ei voita.
+
+Kokeile: [cards.vtoivonen.com](https://cards.vtoivonen.com). Avaa peli, laita Analyysi päälle ja katso, voitatko kahdeksan sääntöä.

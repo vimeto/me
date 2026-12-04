@@ -1,0 +1,176 @@
+---
+title: Building a Stockfish for Finnish card games
+slug: poyta
+lang: en
+publishedAt: 2026-12-05
+summary: In five days I went from an empty repo to two Finnish card games with self-play AI, a live evaluation bar that never peeks at anyone's cards, and eight rules that beat my best hand-written bot. Here's how, including the bug I liked best and the parts that didn't work.
+tags:
+  - optimization/reinforcement-learning
+  - lab-notes
+category: Field notes
+status: published
+estimatedReadMin: 9
+---
+
+Chess players have had it for years: the evaluation bar. Stockfish sits next to the board and tells you who's winning and which move is best. I wanted the same thing for two Finnish card games, Ristiseiska and Piste Pörssi.
+
+The catch is that in cards you can't see the board. Most of it is in your opponents' hands.
+
+So this week I built it anyway! On Monday at 00:02 the repo was empty. By Friday it had 465 commits, a web app called Pöytä ("table"), a self-play AI for both games, an evaluation bar that never looks at hidden cards, and strategy rulebooks short enough to memorise. I didn't type those 465 commits myself. I ran a team of AI coding agents in parallel, and trained the networks on the LUMI supercomputer.
+
+You can play it right now at [cards.vtoivonen.com](https://cards.vtoivonen.com). Playing against the bots on your own device needs no invite. The UI is in Finnish.
+
+<Figure
+  src="/posts/poyta/analyysi-ristiseiska.webp"
+  alt="A Ristiseiska table in the Pöytä app with four rows of cards built out from the sevens. A side panel shows expected place 1,6, a 66 % chance of first place, 1 024 worlds, and three candidate moves with values."
+  caption="The evaluation bar (Analyysi) in the middle of a Ristiseiska deal. Expected place 1,6 (lower is better), 66 % chance of finishing first, computed over 1 024 sampled worlds. Best move: 8♦."
+/>
+
+## The two games, quickly
+
+**Ristiseiska** (the Finnish Sevens) is four players and one deck. Each suit is built as a row out from its 7: a 6 needs the 7, an 8 needs the 7 and the 6, a 5 needs the 8, and so on down to the ace and up to the king. If you can play, you must. If you can't, you say "ohi" (pass), and from then on the player before you hands you a card of their choice, face down. Very friendly. Closing a row with an ace or a king gives you an extra play. First one out wins.
+
+**Piste Pörssi** is an Oh Hell game without trumps. Everyone bids how many tricks they'll take, and you score 10 plus your bid if you hit it exactly, otherwise 0. The dealer bids last and can't make the bids add up to the number of tricks, so somebody always fails. A match is 19 deals, from 10 cards down to 1 and back up to 10.
+
+## Step 1: an AI worth listening to
+
+An evaluation bar is only as good as the player behind it. Here's the rough process:
+
+1. Wrote both games as Rust engines, plus four levels of hand-written bots. The strongest, Vahva ("Strong"), is the best I could write.
+2. Trained a first reinforcement learning agent with those bots at the table. It worked, but slowly: 517 decisions per second in Ristiseiska and 785 in Pörssi. My bots were the bottleneck.
+3. Kicked the bots out and went pure self-play, four copies of one network at the same table, trained with PPO. That ran at 81,000–83,000 decisions per second on one GPU and 7 CPU cores, about 100–160x faster.
+4. Trained three seeds per game, 3.8 billion decisions per run, about 13 hours each.
+5. Tried to break it. I trained an "exploiter" network whose only job is to beat it. Against the first agent the exploiter found a hole in 15 minutes of GPU time. Against the new one it found nothing in 4 GPU-hours. Not a proof, but I was happy.
+
+The app calls the result Tekoäly ("AI"). Measured over 20,000 duplicate deals (every deal played from every seat, so the luck of the cards cancels out):
+
+| Tekoäly against | Ristiseiska | Pörssi |
+|---|---:|---:|
+| three copies of Vahva, my best hand-written bot | +0.39 places per deal | +0.51 points per deal |
+| my first RL agent | +0.116 places | +0.465 points |
+
+## Step 2: an evaluation bar for a game you can't see
+
+A chess engine sees the whole position. If my bar looked at the real deal, it would recommend moves for reasons you could never know. So it only gets what you see: your hand, the table, and who has passed and when.
+
+From that it builds **worlds**. A world is one random guess of everyone's hidden cards that fits everything that has happened so far. Then:
+
+```text
+for 16, then 64, then 256, then 1,024 worlds:
+    deal the hidden cards at random (consistent with what's public)
+    for each move I could make:
+        play it, and let Tekoäly play all four seats to the end
+        note where I finished
+
+value of a move = average over the worlds, with a 95% interval
+```
+
+Chess engines show search depth. This shows the number of worlds, and you can watch the intervals shrink while you think. In the screenshot above, 8♦ gives an expected place of 1,56 ± 0,06, and 6♠ and 5♥ come right after it with a "≈", meaning they're within the noise. Under each move is its most common continuation: "ohi → A♣, 30 % maailmoista", so in 30 % of the worlds the next player is stuck and I get to hand them my ace of clubs.
+
+A few things I'm quite proud of:
+
+- **It runs entirely in your browser (!!).** The engine is Rust compiled to WebAssembly, the network is ONNX, and two Web Workers do the sampling. The server sends nothing. On 1,000 test positions the browser gives exactly the same values as the native engine, difference 0.
+- **It turns itself off when another human sits at the table.** Otherwise it would be the most over-engineered way to cheat at Ristiseiska.
+- **In Pörssi it shows two numbers:** expected points from this deal, and your chance of winning the whole 19-deal match.
+
+<Figure
+  src="/posts/poyta/analyysi-porssi-bid.webp"
+  alt="A Piste Pörssi table during bidding with ten cards in hand. The side panel shows 9,1 expected points, a 33 % chance of winning the match, and values for bids of one, two and three."
+  caption="Pörssi bidding with 10 cards. Bidding 1 is worth 9,1 points, bidding 2 is 7,9 and bidding 3 is 7,7. Match win chance 33 %."
+/>
+
+<Figure
+  src="/posts/poyta/analyysi-porssi-trick.webp"
+  alt="A Piste Pörssi table in the middle of a trick. The side panel shows 4,0 expected points from this deal and a 30 % chance of winning the match."
+  caption="Pörssi in the middle of a trick: 4,0 expected points from this deal, 30 % to win the match."
+/>
+
+My favourite screenshot came from my test script, which plays by pressing keys and doesn't read anything. It bid zero and then won a trick. In Pörssi a missed bid scores nothing, so the deal was over. The bar's verdict: 0,0 points, in 100 % of worlds. Brutal, but fair 😅
+
+<Figure
+  src="/posts/poyta/analyysi-porssi-doomed.webp"
+  alt="A Piste Pörssi table where the human seat has bid zero and already won a trick. The side panel shows 0,0 expected points and every remaining move at 0,0, in 100 % of worlds."
+  caption="Bid zero, won a trick. Every remaining card is worth 0,0 in every world it checked."
+/>
+
+## The bug I liked best
+
+To check an evaluation bar you compare what it predicts with what actually happens. If it says expected place 1.8, the average real place should be 1.8. I did this on 20,000 positions.
+
+The first version of the Ristiseiska bar was **0.11 places too optimistic**, and in the middle of a deal as much as 0.24.
+
+The reason is the word "random". Random worlds treat every hidden hand that fits the table as equally likely. But real players give things away by how they play. If someone had to pass, they had no playable card at that moment, and that says something about the rest of their hand. Random worlds ignore this, so they're a bit too nice to you, and the bar inherits that optimism.
+
+The fix was a calibration map, a small fitted function from the raw value to a corrected one. I fitted it only on separate validation deals, froze it, and then ran the real test once on 20,000 positions it had never seen. After that the error was **+0.008 places**, and within ±0.035 at every stage of the deal. The panel even says so in its footnote: the sampling of hidden cards is corrected for the observed bias.
+
+<Figure
+  src="/posts/poyta/calibration.svg"
+  alt="A line chart of the Ristiseiska bar's mean error against moves already played. The raw line from random worlds dips to about minus 0.24 places mid-deal. The calibrated line stays near zero, inside a shaded band of plus or minus 0.03."
+  caption="Error of the Ristiseiska bar by stage of the deal. Orange: random worlds. Blue: after the frozen calibration, which is what the app shows. The grey band is ±0.03 places."
+/>
+
+Does following the bar make you play better? In Ristiseiska yes: playing its recommended move instead of Tekoäly's own gains +0.050 places per deal. In Pörssi the difference is within noise. The bar only overrides the network when another move is clearly better (more than two standard errors), which happens in about 4 % of decisions. Without that rule, an earlier search version lost 0.27 per deal. Sampling noise looks a lot like insight!
+
+One more lesson from Pörssi bidding: when I let the bar overrule the network's bids on validation deals, it expected to gain 1.64 points per override. In real deals it lost 1.07. So the bar shows every bid's value, but never overrules a bid.
+
+## Step 3: rules a human can actually remember
+
+Tekoäly plays well but explains nothing. So I also turned it into rulebooks, which the app calls Pelisuunnitelma ("game plan"). Each rule is "If [situation], [do this]", the first rule that fits decides your move, and every rule shows an example position and how much it's worth.
+
+There are three levels per game: Alkeet (basics, at most 5 rules), Kerho (club, 12) and Mestari (master, 25). The rules come from the network's own decisions: find conditions that predict what it does, then keep a rule only if removing it makes the bot weaker. Every rulebook is also a bot, Sääntöbotti, so you can play against it.
+
+<Figure
+  src="/posts/poyta/opas-ristiseiska.webp"
+  alt="The Pelisuunnitelma page for Ristiseiska with the Alkeet level selected. Bars compare it with the Perus bot, the Vahva bot and Tekoäly. Below is rule 1 with an example position."
+  caption="The Ristiseiska game plan, Alkeet level. Rule 1: if nobody is out yet and this isn't an extra play, play a card with at least three of your own cards behind it. Worth +0,038 places per deal."
+/>
+
+The results, each over 20,000 duplicate deals against three copies of Tekoäly:
+
+| Game | Level | Rules | Compared with | Result per deal | |
+|---|---|---:|---|---:|---|
+| Ristiseiska | Alkeet | 5 | Perus (medium bot) | +0.094 places | ✅ |
+| Ristiseiska | Kerho = Mestari | 8 | Vahva (best bot) | +0.148 places | ✅ |
+| Pörssi | Alkeet | 5 | Perus | +0.40 points | ✅ |
+| Pörssi | Kerho | 10 | Vahva | −0.54 points | ❌ |
+| Pörssi | Mestari | 17 | Vahva | −0.43 points | ❌ |
+
+So **eight rules of Ristiseiska beat the best bot I could write by hand**, and close 57 % of the gap between it and the network. The funniest part: 40 rules are no better than 8. I grew rulebooks from 2 to 40 rules and measured every size.
+
+<Figure
+  src="/posts/poyta/strength-curve.svg"
+  alt="Two line charts of rulebook strength against number of rules, from 2 to 40, relative to the Vahva bot. Ristiseiska climbs above Vahva and is flat from 8 rules. Pörssi climbs steeply but stays below Vahva."
+  caption="Rulebook strength by number of rules, relative to Vahva (the solid line at zero). The dashed line is Tekoäly. Ristiseiska is flat after 8 rules. Pörssi never reaches Vahva."
+/>
+
+Two of my favourites:
+
+- **Ristiseiska:** "If you hold a card you can't play yet and can play at most five cards, skip the extra play." The extra play is the game's reward, and the master rulebook's first rule tells you to turn it down, because it usually helps the others more than you.
+- **Pörssi:** "If you need no more tricks, play your highest losing card." Worth 1.21 points per deal. Vahva already does this 81 % of the time, so good advice, but old news.
+
+I also counted the rules that are genuinely new, meaning Vahva plays differently in at least 30 % of the positions where the rule applies and the rule still pays off. Three Ristiseiska rules and eight Pörssi rules qualify.
+
+Now, a confession. Kaikkia sääntöjä en julkaise, jos joskus pelaan sinua vastaan näissä korttipeleissä. (I'm not publishing all the rules here, in case I ever play against you.) The app does show all of them though, so the secret lasts exactly until you open the page. But here's one for free:
+
+<Quiz
+  question="You're playing Ristiseiska by the rulebook and the next player is stuck, so you must hand them a card. Hearts and diamonds are on the table from 6 to 8, clubs up to 9. You hold 9♥ (one step from the table), K♣ and 2♦ (both four steps away). Which one does the rulebook give?"
+  choices={[
+    { text: '9♥, it is closest to the table' },
+    { text: 'K♣, you want to get rid of it' },
+    { text: '2♦', correct: true },
+  ]}
+  explanation="Give the card farthest from the table, and on a tie, not an ace or a king. K♣ and 2♦ are equally far, but the king would eventually close clubs and earn the receiver an extra play. The 2♦ gives them nothing."
+/>
+
+A sample deal from my review page shows how sneaky eight rules can be. The rulebook opens hearts with the 7♥ while holding the 6♥ itself. Since an 8 needs the 6, nobody else can touch hearts until it allows it. Vahva and Tekoäly would both have played 9♣ there. When it has to hand someone a card, it gives away the A♠, five steps from the table, and goes out first. In another deal the same trick backfires: it sits on the 6♥, keeps getting handed hearts it can't play, and finishes last. One deal is noise; over 20,000 deals it beats Vahva.
+
+## What didn't work
+
+- **Pörssi rulebooks above the basic level don't beat Vahva.** They stay about half a point per deal behind, and adding rules past 25 doesn't help. Vahva searches over possible hidden hands, while a rule only reads your own cards, and bidding is where that hurts. In one deal the rulebook bid 5 of 10 when the network bid 4 and Vahva 3, took one trick, and scored 0.
+- **The bar is too slow on slow computers.** I tested it with the CPU throttled to a quarter of the speed, and 3–4 of 6 positions missed the time limits (first estimate within 1 s, 256 worlds within 8 s). A batch that's already running can't be cancelled when the position changes, so the new position waits. On a normal laptop it's fast.
+
+## What's next
+
+What I like most is how much is still open. Training could be a lot faster, the networks could train much longer, and the app should give you a rating, so it tells you how strong you are and not just how good your last move was. Pörssi bidding is also still waiting for a rule that a human can follow and Vahva can't beat.
+
+Try it: [cards.vtoivonen.com](https://cards.vtoivonen.com). Open a game, turn on Analyysi, and see if you can beat eight rules.
